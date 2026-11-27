@@ -51,7 +51,7 @@ def diagnose_image(image,settings,progress=lambda *a:None,cancel=None):
     for index,backend in enumerate(('ort_cpu','openvino_cpu','npu')):
         check_cancel(cancel);progress(index*30,f'동일 프레임 비교: {backend}')
         try:
-            detector=Detectors(dict(settings,backend='npu' if backend=='npu' else 'cpu',verify_npu=False))
+            detector=Detectors(dict(settings,backend={'npu':'npu','ort_cpu':'ort'}.get(backend,'cpu'),verify_npu=False))
             calls={};recorders={}
             for attr,name in (('face','head_yolox.onnx'),('plate','plate_yolov9.onnx')):
                 session=getattr(detector,attr)

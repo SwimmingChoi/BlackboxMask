@@ -73,3 +73,57 @@ class NPUSession:
 
     def status(self):
         return {"device": self.backend, "fallback_reason": self.reason}
+
+
+class OpenVINOCPUSession:
+    """OpenVINO CPU inference; any load/compile/run failure falls back to onnxruntime CPU."""
+
+    def __init__(self, name, data, ort_factory, threads):
+        self.name = name
+        self.ort_factory = ort_factory
+        self.ort = None
+        self.compiled = {}
+        self.reason = ""
+        try:
+            import openvino as ov
+            self.core = ov.Core()
+            self.model = self.core.read_model(model=data)
+            self.input_name = self.model.input(0).get_any_name()
+            # f32 고정: AMX/bf16 CPU에서 기본 정밀도가 낮아져 탐지가 달라지는 것을 막는다.
+            self.config = {"INFERENCE_PRECISION_HINT": "f32", "PERFORMANCE_HINT": "LATENCY",
+                           "INFERENCE_NUM_THREADS": int(threads)}
+        except Exception as e:
+            self._fallback(e)
+
+    def _fallback(self, error):
+        self.reason = f"OpenVINO CPU 사용 불가, onnxruntime CPU로 실행: {error}"
+        self.compiled.clear()
+        self.ort = self.ort_factory()
+
+    def _compile(self, shape):
+        if shape not in self.compiled:
+            # 입력 크기별 정적 컴파일(전체 프레임 / 타일). 동적 형상보다 빠르다.
+            model = self.model.clone()
+            model.reshape({self.input_name: list(shape)})
+            if len(self.compiled) >= 8:
+                self.compiled.clear()
+            self.compiled[shape] = self.core.compile_model(model, "CPU", self.config)
+        return self.compiled[shape]
+
+    def get_inputs(self):
+        return self.ort.get_inputs() if self.ort else [SimpleNamespace(name=self.input_name)]
+
+    def run(self, outputs, feed):
+        if self.ort:
+            return self.ort.run(outputs, feed)
+        tensor = next(iter(feed.values()))
+        try:
+            compiled = self._compile(tuple(tensor.shape))
+            result = compiled([tensor])
+            return [result[port].copy() for port in compiled.outputs]
+        except Exception as e:
+            self._fallback(e)
+            return self.ort.run(outputs, {self.ort.get_inputs()[0].name: tensor})
+
+    def status(self):
+        return {"device": "CPU" if self.ort else "CPU (OpenVINO)", "fallback_reason": self.reason}

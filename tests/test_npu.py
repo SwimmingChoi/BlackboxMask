@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from inference import NPUSession, NPUVerificationError
+from inference import NPUSession, NPUVerificationError, OpenVINOCPUSession
 
 
 class Array:
@@ -105,6 +105,60 @@ class NPUTests(unittest.TestCase):
             self.assertEqual(session.status()["device"], "CPU")
             with self.assertRaisesRegex(RuntimeError, "NPU 실행 실패"):
                 NPUSession("test.onnx", b"model", self.cpu_factory, strict=True)
+
+
+class OpenVINOCPUTests(unittest.TestCase):
+    def setUp(self):
+        self.tensor = Array()
+        self.compiled = []
+
+    def fake_core(self, compile_error=False):
+        test = self
+        class Compiled:
+            outputs = ("output",)
+            def __call__(inner, inputs):
+                return {"output": test.tensor}
+        def compile_model(model, device, config):
+            if compile_error:
+                raise RuntimeError("cpu compile failed")
+            test.compiled.append((device, config))
+            return Compiled()
+        def read_model(model):
+            test.assertIsInstance(model, bytes)  # 한글 경로 문제를 피하려고 경로가 아닌 바이트로 읽는다
+            return Model()
+        return SimpleNamespace(read_model=read_model, compile_model=compile_model)
+
+    def ort_factory(self):
+        return SimpleNamespace(get_inputs=lambda: [SimpleNamespace(name="ort_input")],
+                               run=lambda outputs, feed: ["ort"])
+
+    def session(self, core):
+        with patch.dict(sys.modules, {"openvino": SimpleNamespace(Core=lambda: core)}):
+            return OpenVINOCPUSession("test.onnx", b"model", self.ort_factory, 4)
+
+    def test_openvino_cpu_f32_and_shape_reuse(self):
+        session = self.session(self.fake_core())
+        for _ in range(2):
+            self.assertEqual(session.run(None, {"images": self.tensor}), [self.tensor])
+        self.assertEqual(len(self.compiled), 1)
+        device, config = self.compiled[0]
+        self.assertEqual(device, "CPU")
+        self.assertEqual(config["INFERENCE_PRECISION_HINT"], "f32")
+        self.assertEqual(config["INFERENCE_NUM_THREADS"], 4)
+        self.assertEqual(session.status()["device"], "CPU (OpenVINO)")
+
+    def test_compile_failure_falls_back_to_onnxruntime(self):
+        session = self.session(self.fake_core(compile_error=True))
+        self.assertEqual(session.run(None, {"images": self.tensor}), ["ort"])
+        self.assertEqual(session.status()["device"], "CPU")
+        self.assertIn("cpu compile failed", session.status()["fallback_reason"])
+        self.assertEqual(session.get_inputs()[0].name, "ort_input")
+
+    def test_missing_openvino_uses_onnxruntime(self):
+        with patch.dict(sys.modules, {"openvino": None}):
+            session = OpenVINOCPUSession("test.onnx", b"model", self.ort_factory, 4)
+        self.assertEqual(session.run(None, {"images": self.tensor}), ["ort"])
+        self.assertEqual(session.status()["device"], "CPU")
 
 
 if __name__ == "__main__":

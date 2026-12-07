@@ -96,14 +96,23 @@ def iou(a, b):
 
 
 def model_session(name, backend="cpu"):
-    if backend not in ("cpu", "auto", "npu"):
+    """cpu = OpenVINO CPU(실패 시 onnxruntime), ort = onnxruntime CPU 고정(진단 기준용)."""
+    if backend not in ("cpu", "ort", "auto", "npu"):
         raise ValueError(f"지원하지 않는 추론 장치: {backend}")
     data = model_bytes(name)
-    if backend != "cpu":
+    if backend in ("auto", "npu"):
         from inference import NPUSession
         return NPUSession(name, data, lambda: model_session(name, "cpu"), strict=backend == "npu")
+    threads = max(1, min(4, os.cpu_count() or 2))
+    if backend == "cpu":
+        from inference import OpenVINOCPUSession
+        return OpenVINOCPUSession(name, data, lambda: ort_session(data, threads), threads)
+    return ort_session(data, threads)
+
+
+def ort_session(data, threads):
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
+    opts.intra_op_num_threads = threads
     # 두 모델이 프레임마다 번갈아 실행되므로, 쉬는 모델의 스레드가 공회전하며 CPU를 잡지 않게 한다.
     opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return ort.InferenceSession(data, sess_options=opts, providers=["CPUExecutionProvider"])

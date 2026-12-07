@@ -15,7 +15,7 @@ from PySide6.QtGui import QImage, QPainter, QColor, QPen, QFont, QPalette
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFileDialog, QMessageBox, QListWidget, QListWidgetItem,
     QCheckBox, QComboBox, QDoubleSpinBox, QSlider, QProgressBar, QGroupBox, QFormLayout,
-    QSplitter, QAbstractItemView, QScrollArea, QStyle, QSizePolicy)
+    QSplitter, QAbstractItemView, QScrollArea, QStyle, QSizePolicy, QDialog, QTextBrowser, QDialogButtonBox)
 
 from engine import (VERSION, analyze, apply_masks, effective_boxes, read_preview, frame_image,
                     save_project, load_project, export_video, Cancelled, hms)
@@ -65,7 +65,65 @@ QScrollBar:vertical {background:transparent;width:8px;margin:0;}
 QScrollBar::handle:vertical {background:#CBD5E0;border-radius:4px;min-height:24px;}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QToolTip {background:#1A2B4A;color:#FFFFFF;border:0;padding:6px 8px;}
+QPushButton#help {background:transparent;color:#FFFFFF;border:1px solid #4A5B7A;border-radius:13px;padding:4px 12px;}
+QPushButton#help:hover {background:#24375C;border-color:#CBD5E0;}
+QTextBrowser {background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;padding:8px;}
 """
+
+
+HELP_HTML = """
+<h2>Blackbox Mask 사용 방법</h2>
+<h3>기본 순서</h3>
+<ol>
+<li><b>＋ 영상 추가</b>: 처리할 블랙박스 영상을 고릅니다. 여러 개를 한 번에 고를 수 있습니다.</li>
+<li><b>1. 선택 영상 분석</b>: 목록에서 고른 영상의 얼굴(머리)과 번호판을 자동으로 찾습니다.</li>
+<li><b>검토</b>: 슬라이더와 재생으로 영상 전체를 보며 가려지지 않은 곳이 없는지 확인합니다.
+놓친 곳은 원본 화면을 마우스로 끌어 직접 가리고, 잘못 가린 대상은 오른쪽 목록에서 골라 제외합니다.
+다 확인했으면 <b>전체 구간 검토 완료</b>에 체크합니다.</li>
+<li><b>2. 마스킹 MP4 저장</b>: 가린 영상을 새 MP4로 저장합니다. 원본 영상은 바뀌지 않습니다.</li>
+</ol>
+<h3>프로젝트 저장 / 프로젝트 열기</h3>
+<p>프로젝트는 <b>작업 중간 저장 파일</b>(<code>.maskproj.json</code>)입니다.
+분석 결과, 직접 그린 영역, 제외한 대상, 마스킹 설정이 저장됩니다. 영상 자체는 들어가지 않습니다.</p>
+<ul>
+<li><b>프로젝트 저장</b>: 검토를 중간에 멈출 때 누릅니다. 다음에 분석을 다시 하지 않아도 됩니다.</li>
+<li><b>프로젝트 열기</b>: 저장한 작업을 불러와 이어서 검토하거나 MP4를 다시 저장합니다.</li>
+<li>원본 영상은 분석했던 위치에 그대로 두어야 열립니다. 옮기거나 수정하면 다시 분석해야 합니다.</li>
+<li>한 번에 분석하고 바로 MP4로 저장한다면 쓰지 않아도 됩니다.</li>
+</ul>
+<h3>전체 자동 처리</h3>
+<p>목록의 모든 영상을 분석해 결과 폴더에 MP4, 프로젝트 파일, 처리 기록을 만듭니다.
+사람이 검토하지 않은 결과이므로, 제출 전에 프로젝트 파일을 하나씩 열어 검토하세요.</p>
+<h3>꼭 알아 둘 점</h3>
+<ul>
+<li>자동 탐지는 누락이 있을 수 있습니다. 특히 멀리 있는 작은 번호판과 야간 영상은 직접 확인하세요.</li>
+<li>소리와 화면 속 글자(간판, 주소 등)는 자동으로 가려지지 않습니다.</li>
+<li>추론 장치는 기본값 <b>자동</b>을 그대로 쓰면 됩니다. NPU가 없으면 CPU로 처리합니다.</li>
+<li>문제가 생기면 시작 메뉴의 <b>문제 진단</b>(또는 <code>Diagnose.cmd</code>)을 실행해 결과를 담당자에게 보내 주세요.</li>
+</ul>
+<p>각 버튼에 마우스를 올리면 짧은 설명이 나옵니다.</p>
+"""
+
+
+def TOOLTIPS(w):
+    return [
+        (w.add_btn,"처리할 영상을 목록에 추가합니다. 여러 개를 한 번에 고를 수 있습니다."),
+        (w.open_btn,"저장해 둔 작업(.maskproj.json)을 불러와 분석 없이 이어서 검토합니다.\n원본 영상이 분석했던 위치에 그대로 있어야 합니다."),
+        (w.save_btn,"분석 결과, 직접 그린 영역, 제외 대상, 마스킹 설정을 작업 파일로 저장합니다.\n영상 자체는 저장되지 않으니 원본 영상도 함께 보관하세요."),
+        (w.diagnose_btn,"현재 화면을 CPU와 NPU로 각각 탐지해 비교합니다. 담당자 점검용입니다."),
+        (w.analyze_btn,"목록에서 고른 영상의 얼굴(머리)과 번호판을 자동으로 찾습니다.\n다시 누르면 직접 그린 영역과 제외 설정이 초기화됩니다."),
+        (w.batch_btn,"목록의 모든 영상을 분석해 MP4와 프로젝트 파일을 한 번에 만듭니다.\n검토 전 결과이므로 제출 전에 하나씩 확인하세요."),
+        (w.backend,"기본값 '자동'을 권장합니다. Intel NPU가 있으면 NPU를, 없으면 CPU를 씁니다."),
+        (w.detail,"화면을 나눠 한 번 더 탐지해 멀리 있는 작은 대상을 더 찾습니다. 처리 시간이 늘어납니다."),
+        (w.style,"가리는 방식: 블러(흐리게), 모자이크, 불투명 가리기(검은 사각형)"),
+        (w.margin,"탐지된 영역보다 얼마나 더 넓게 가릴지 정합니다. 가장자리가 보이면 늘리세요."),
+        (w.edit_key,"체크한 뒤 다른 시점에서 영역을 그리면, 선택한 수동 영역의 위치가 추가되고 사이 구간이 이어집니다."),
+        (w.remove_btn,"목록에서 고른 자동 탐지 대상의 가림을 끄거나 다시 켭니다. 수동 영역은 삭제됩니다."),
+        (w.audio,"원본 소리를 남깁니다. 소리는 가려지지 않으니 대화나 이름이 들리면 끄세요."),
+        (w.watermark,"저장 영상 왼쪽 아래에 MASKED COPY 표시를 넣습니다."),
+        (w.reviewed,"영상 전체를 확인했으면 체크합니다. 설정이나 영역을 바꾸면 자동으로 풀립니다."),
+        (w.export_btn,"가린 영상을 새 MP4로 저장합니다. 원본 영상은 바뀌지 않습니다."),
+    ]
 
 
 class Canvas(QWidget):
@@ -167,10 +225,13 @@ class Window(QMainWindow):
         mark=QLabel("B");mark.setObjectName("mark");top.addWidget(mark)
         brand=QLabel("BLACKBOX MASK");brand.setObjectName("brand");top.addWidget(brand)
         subtitle=QLabel(f"얼굴 · 번호판 마스킹  /  시제품 {VERSION}");subtitle.setObjectName("navmuted");top.addWidget(subtitle);top.addStretch()
-        badge=QLabel("●  로컬 처리");badge.setObjectName("badge");badge.setFixedHeight(26);top.addWidget(badge);outer.addWidget(nav)
+        badge=QLabel("●  로컬 처리");badge.setObjectName("badge");badge.setFixedHeight(26);top.addWidget(badge)
+        # 작업 중에도 열 수 있도록 (작업 중 비활성화되는) 툴바가 아니라 상단 바에 둔다.
+        help_btn=button("?  사용 방법",self.show_help);help_btn.setObjectName("help");top.addWidget(help_btn);outer.addWidget(nav)
         body=QWidget();outer.addWidget(body,1);layout=QVBoxLayout(body);layout.setContentsMargins(22,16,22,16);layout.setSpacing(12)
         self.toolbar=QWidget();bar=QHBoxLayout(self.toolbar);bar.setContentsMargins(0,0,0,0)
-        bar.addWidget(button("＋ 영상 추가",self.add_files));bar.addWidget(button("프로젝트 열기",self.open_project))
+        self.add_btn=button("＋ 영상 추가",self.add_files);bar.addWidget(self.add_btn)
+        self.open_btn=button("프로젝트 열기",self.open_project);bar.addWidget(self.open_btn)
         self.save_btn=button("프로젝트 저장",self.save_current);bar.addWidget(self.save_btn);bar.addStretch()
         self.diagnose_btn=button("CPU / NPU 비교",self.run_diagnosis);bar.addWidget(self.diagnose_btn)
         self.analyze_btn=button("1. 선택 영상 분석",self.run_analysis,True);bar.addWidget(self.analyze_btn)
@@ -232,7 +293,14 @@ class Window(QMainWindow):
         self._last_status_update=0.;self._last_eta_update=0.
         self.progress=QProgressBar();self.progress.setFixedWidth(230);self.progress.setRange(0,100);bottom.addWidget(self.progress)
         self.cancel_btn=button("취소",self.cancel_work);self.cancel_btn.setEnabled(False);bottom.addWidget(self.cancel_btn);layout.addLayout(bottom)
+        for widget,tip in TOOLTIPS(self):widget.setToolTip(tip)
         self.update_enabled()
+
+    def show_help(self):
+        dialog=QDialog(self);dialog.setWindowTitle("사용 방법");dialog.resize(620,680)
+        box=QVBoxLayout(dialog);text=QTextBrowser();text.setHtml(HELP_HTML);box.addWidget(text)
+        buttons=QDialogButtonBox(QDialogButtonBox.Close);buttons.rejected.connect(dialog.reject);box.addWidget(buttons)
+        dialog.exec()
 
     def update_enabled(self):
         ready=self.project is not None and not self.busy

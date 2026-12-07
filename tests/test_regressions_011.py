@@ -20,7 +20,7 @@ class ModelPathTests(unittest.TestCase):
             shutil.copytree(engine.ROOT/'models',root/'models')
             with patch.object(engine,'ROOT',root), \
                  patch.object(engine.ort,'InferenceSession',wraps=ort_factory) as session:
-                d=engine.Detectors({'faces':True,'plates':True})
+                d=engine.Detectors({'faces':True,'plates':True,'backend':'ort'})
                 self.assertEqual(session.call_count,2)
                 for call in session.call_args_list:self.assertIsInstance(call[0][0],bytes)
                 self.assertIsInstance(d.detect(np.zeros((96,160,3),np.uint8)),list)
